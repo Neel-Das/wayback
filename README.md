@@ -12,7 +12,11 @@ history. Memory lives in **HydraDB**.
 - [x] **Block 1 — Setup**: HydraDB SDK + key wired, `deadhead` tenant live,
       infra confirmed ready, one write→read round-trip proven
       ([`scratch_roundtrip.py`](scratch_roundtrip.py)).
-- [ ] Block 2 — Backend core (two endpoints + Claude call)
+- [x] **Block 2 — Backend core**: [`app.py`](app.py) FastAPI backend with
+      `GET /recommend` and `POST /decision`, HydraDB recall+write wiring, Claude
+      reasoning (via OpenRouter) with strict-JSON output + fallback, and trace
+      logging. Terminal-tested: Maria's pick cites her recalled history, Alex's
+      says "no history yet."
 - [ ] Block 3 — Seed Maria's history
 - [ ] Block 4 — UI
 - [ ] Block 5 — Live adaptation moment
@@ -32,6 +36,24 @@ cp .env.example .env        # then paste your real HYDRA_DB_API_KEY
 ```
 
 A successful run ends with: `=== ROUND-TRIP COMPLETE: wrote 1 memory, recalled it back ✓ ===`
+
+### Run the backend (Block 2)
+
+`.env` needs both `HYDRA_DB_API_KEY` and `OPENROUTER_API_KEY` (see `.env.example`).
+
+```bash
+.venv/bin/uvicorn app:app --reload --port 8000
+curl 'http://localhost:8000/recommend?driver=maria'
+curl 'http://localhost:8000/recommend?driver=alex'
+curl -X POST localhost:8000/decision \
+  -H 'content-type: application/json' \
+  -d '{"driver":"maria","job_id":"electronics","action":"skip"}'
+```
+
+`GET /recommend` recalls the driver's history from HydraDB, sends it plus the open
+jobs to Claude (`anthropic/claude-sonnet-4.6` via OpenRouter), and returns one job
++ a one-sentence "why." `POST /decision` writes the accept/skip back to HydraDB.
+Every read/write is appended to `trace.log`.
 
 ## HydraDB integration (the real API)
 
