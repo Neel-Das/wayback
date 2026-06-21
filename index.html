@@ -128,7 +128,8 @@
     clear() { localStorage.removeItem("dh_name"); localStorage.removeItem("dh_home"); localStorage.removeItem("dh_cur"); },
   };
 
-  let state = { name: "", home: null, cur: null, current: null };
+  let state = { name: "", home: null, cur: null, current: null,
+                decided: new Set(), phase: "", last: "" };
   let signMap, homeMarker, curMarker, routeMap;
 
   function show(screen) {
@@ -205,7 +206,7 @@
   }
   function switchDriver() {
     LS.clear();
-    state = { name: "", home: null, cur: null, current: null };
+    state = { name: "", home: null, cur: null, current: null, decided: new Set(), phase: "", last: "" };
     curMarker = homeMarker = null;
     $("name").value = ""; $("home").value = "";
     $("homeStatus").textContent = "I'll route drop-offs toward home.";
@@ -228,15 +229,26 @@
       user: state.name, home: state.home.label,
       hlat: state.home.lat, hlng: state.home.lng,
       clat: state.cur.lat, clng: state.cur.lng,
+      exclude: [...state.decided].join(","), after: state.phase, last: state.last,
     });
     try {
       const r = await fetch(`${API}/recommend?${q}`);
       if (!r.ok) throw new Error(await r.text());
       state.current = await r.json();
-      renderCard(state.current);
+      if (state.current.done) renderDone(state.current);
+      else renderCard(state.current);
     } catch (e) {
       $("card").innerHTML = `<span class="muted">Couldn't load: ${e.message}</span>`;
     }
+  }
+
+  function renderDone(rec) {
+    $("card").innerHTML = `
+      <div class="pickup">All caught up 🎉</div>
+      <div class="why" style="margin-top:10px">${rec.message}</div>
+      <p class="muted" style="font-size:13px">I've remembered all ${state.decided.size} of your calls — they'll shape what I suggest next time.</p>
+      <div class="actions"><button class="accept" id="btn-again" style="background:var(--accent);color:#04122e">See nearby runs again</button></div>`;
+    $("btn-again").onclick = () => { state.decided = new Set(); state.phase = ""; state.last = ""; loadRecommendation(); };
   }
 
   function renderCard(rec) {
@@ -296,7 +308,13 @@
         body: JSON.stringify({ name: state.name, job_id: j.id, action, detour_min: j.detour_min, dropoff_mi: j.dropoff_mi }),
       });
       if (!r.ok) throw new Error(await r.text());
-      toast(`${action === "accept" ? "Accepted" : "Skipped"} ${j.pickup} — got it. Finding your next…`);
+      // never re-suggest this run this session; tell the next pick what just happened
+      state.decided.add(j.id);
+      state.phase = action;
+      state.last = j.id;
+      toast(action === "accept"
+        ? `Nice — grabbed ${j.pickup}. Want another?`
+        : `Skipped ${j.pickup}. Here's a different one…`);
       await loadRecommendation();
     } catch (e) {
       toast("Error: " + e.message);
