@@ -117,6 +117,77 @@ def write_decision(driver_id: str, job: dict, action: str) -> dict:
     return {"memory_id": mem_id, "text": text}
 
 
+# --- Claude reasoning brain ---
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-4-6")
+
+_SYSTEM = (
+    "You are a dispatch assistant for a gig delivery driver heading home empty. "
+    "From the open jobs, pick the SINGLE best one for THIS driver, using their "
+    "recalled history to infer preferences (detour, weight, payout, time of day, "
+    "distance from home). If there is no history, say so and pick a sensible, "
+    "balanced default. Reply with STRICT JSON only, no prose, no markdown: "
+    '{"job_id": "<one of the given ids>", "reason": "<one sentence that cites the '
+    'driver\'s pattern when history exists>"}'
+)
+
+
+def _fallback_job() -> dict:
+    """Used only if Claude output can't be parsed: closest/shortest-detour job."""
+    return min(JOBS, key=lambda j: (j["detour_min"], j["weight_lbs"]))
+
+
+def _ask_claude(driver_id: str, history: list[dict]) -> dict:
+    """Send recalled history + open jobs to Claude; return {job_id, reason}."""
+    from anthropic import Anthropic
+
+    name = DRIVERS.get(driver_id, {}).get("name", driver_id)
+    hist_lines = [f"- {m['text']}" for m in history] or ["(no history yet)"]
+    job_lines = [
+        f"- id={j['id']}: {j['pickup']}, {j['detour_min']} min detour, "
+        f"{j['weight_lbs']} lbs, ${j['payout']}, {j['dropoff_mi']} mi from home, hour {j['hour']}"
+        for j in JOBS
+    ]
+    user = (
+        f"Driver: {name} (home {DRIVERS.get(driver_id, {}).get('home', '?')}).\n\n"
+        f"Recalled history:\n" + "\n".join(hist_lines) + "\n\n"
+        f"Open jobs:\n" + "\n".join(job_lines) + "\n\n"
+        "Pick the best job for this driver. Strict JSON only."
+    )
+    client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+    msg = client.messages.create(
+        model=CLAUDE_MODEL,
+        max_tokens=300,
+        system=_SYSTEM,
+        messages=[{"role": "user", "content": user}],
+    )
+    raw = "".join(b.text for b in msg.content if b.type == "text").strip()
+    # tolerate accidental code fences
+    if raw.startswith("```"):
+        raw = raw.strip("`").split("\n", 1)[-1].rsplit("```", 1)[0]
+    try:
+        out = json.loads(raw)
+        job_id = out["job_id"]
+        if job_id not in JOBS_BY_ID:
+            raise ValueError(f"unknown job_id {job_id!r}")
+        return {"job_id": job_id, "reason": out.get("reason", ""), "parsed": True}
+    except Exception as e:
+        fb = _fallback_job()
+        return {"job_id": fb["id"], "reason": f"(fallback: {e})", "parsed": False}
+
+
+def recommend(driver_id: str) -> dict:
+    """Full agent loop step: recall -> reason -> one job + why."""
+    history = recall_history(driver_id)
+    pick = _ask_claude(driver_id, history)
+    return {
+        "driver": driver_id,
+        "job": JOBS_BY_ID[pick["job_id"]],
+        "reason": pick["reason"],
+        "parsed": pick["parsed"],
+        "history": history,
+    }
+
+
 # --- FastAPI app ---
 try:
     from fastapi import FastAPI
