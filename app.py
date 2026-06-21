@@ -205,11 +205,13 @@ def recommend(driver_id: str) -> dict:
 # --- FastAPI app ---
 try:
     from fastapi import FastAPI, HTTPException
+    from fastapi.responses import HTMLResponse
     from pydantic import BaseModel
 except ImportError:  # allow importing this module for non-web tests
     FastAPI = None
 
 app = FastAPI(title="Deadhead") if FastAPI else None
+INDEX_HTML = Path(__file__).parent / "index.html"
 
 
 if app:
@@ -217,6 +219,10 @@ if app:
         driver: str
         job_id: str
         action: str  # "accept" | "skip"
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return INDEX_HTML.read_text()
 
     @app.get("/health")
     def health():
