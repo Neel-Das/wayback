@@ -183,7 +183,21 @@ def _fallback_job(enriched: list[dict]) -> dict:
     return min(enriched, key=lambda j: (j["detour_min"], j["weight_lbs"]))
 
 
-def _ask_claude(name: str, home_label: str, history: list[dict], enriched: list[dict]) -> dict:
+def _phase_line(name: str, after: str, last_pickup: str) -> str:
+    """One lead line telling Claude what just happened so the next pick adapts."""
+    if after == "accept" and last_pickup:
+        return (f"{name} JUST ACCEPTED the '{last_pickup}' run and wants another one. "
+                f"Briefly acknowledge that grab in the first clause, then suggest the next "
+                f"best remaining run.\n\n")
+    if after == "skip" and last_pickup:
+        return (f"{name} JUST SKIPPED the '{last_pickup}' run. Do NOT re-pitch anything like "
+                f"it — suggest a genuinely DIFFERENT remaining run that fits them better, and "
+                f"acknowledge the skip in the first clause.\n\n")
+    return ""
+
+
+def _ask_claude(name: str, home_label: str, history: list[dict], enriched: list[dict],
+                after: str = "", last_pickup: str = "") -> dict:
     """Send recalled history + open runs to Claude (via OpenRouter); return {job_id, reason}."""
     import httpx
     import net_fix
@@ -197,11 +211,12 @@ def _ask_claude(name: str, home_label: str, history: list[dict], enriched: list[
         for j in enriched
     ]
     user = (
+        _phase_line(name, after, last_pickup) +
         f"The driver's name is {name}. They are heading home to {home_label}, and "
         f"detour/distance numbers below are computed from their real home and current "
         f"location.\n\n"
         f"What you remember about this driver:\n" + "\n".join(hist_lines) + "\n\n"
-        f"Open runs right now:\n" + "\n".join(job_lines) + "\n\n"
+        f"Open runs right now (already-handled ones are not listed):\n" + "\n".join(job_lines) + "\n\n"
         f"Pick the best run for {name} and tell them why, speaking to them as 'you'. "
         "Strict JSON only."
     )
@@ -237,10 +252,10 @@ def _ask_claude(name: str, home_label: str, history: list[dict], enriched: list[
         return {"job_id": fb["id"], "reason": f"(fallback: {e})", "parsed": False}
 
 
-def _enrich(home: tuple[float, float], cur: tuple[float, float]) -> list[dict]:
+def _enrich(home: tuple[float, float], cur: tuple[float, float], jobs: list[dict]) -> list[dict]:
     """Build per-run dicts with computed metrics + JSON-friendly coords."""
     out = []
-    for j in JOBS:
+    for j in jobs:
         m = route_metrics(j, home, cur)
         out.append({
             "id": j["id"], "pickup": j["pickup"], "dropoff": j["dropoff"],
@@ -252,22 +267,36 @@ def _enrich(home: tuple[float, float], cur: tuple[float, float]) -> list[dict]:
 
 
 def recommend(name: str, home: tuple[float, float], cur: tuple[float, float],
-              home_label: str = HOME_AREA) -> dict:
-    """Full agent loop step: recall -> reason over real geography -> one run + why."""
+              home_label: str = HOME_AREA, exclude: set[str] | None = None,
+              after: str = "", last_id: str = "") -> dict:
+    """Full agent loop step: recall -> reason over real geography -> one run + why.
+
+    `exclude` are run ids already accepted/skipped this session — never re-suggested.
+    """
     slug = slugify(name)
+    exclude = exclude or set()
     history = recall_history(slug)
-    enriched = _enrich(home, cur)
+    remaining = [j for j in JOBS if j["id"] not in exclude]
+    if not remaining:
+        return {"user": slug, "name": name, "done": True, "history": history,
+                "home_ll": list(home), "current_ll": list(cur),
+                "message": "That's every nearby run for now — nice work. Switch driver or come back later."}
+
+    enriched = _enrich(home, cur, remaining)
     by_id = {j["id"]: j for j in enriched}
-    pick = _ask_claude(name, home_label, history, enriched)
+    last_pickup = JOBS_BY_ID[last_id]["pickup"] if last_id in JOBS_BY_ID else ""
+    pick = _ask_claude(name, home_label, history, enriched, after=after, last_pickup=last_pickup)
     return {
         "user": slug,
         "name": name,
+        "done": False,
         "home_ll": list(home),
         "current_ll": list(cur),
         "job": by_id[pick["job_id"]],
         "reason": pick["reason"],
         "parsed": pick["parsed"],
         "history": history,
+        "remaining": len(remaining),
     }
 
 
@@ -301,10 +330,12 @@ if app:
 
     @app.get("/recommend")
     def get_recommend(user: str, hlat: float, hlng: float, clat: float, clng: float,
-                      home: str = HOME_AREA):
+                      home: str = HOME_AREA, exclude: str = "", after: str = "", last: str = ""):
         if not user.strip():
             raise HTTPException(400, "name is required")
-        return recommend(user.strip(), (hlat, hlng), (clat, clng), home_label=home)
+        excl = {x for x in exclude.split(",") if x}
+        return recommend(user.strip(), (hlat, hlng), (clat, clng), home_label=home,
+                         exclude=excl, after=after, last_id=last)
 
     @app.post("/decision")
     def post_decision(d: Decision):
