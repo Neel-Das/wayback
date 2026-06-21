@@ -1,10 +1,13 @@
 # Deadhead
 
 A personal delivery-matching agent for drivers heading home empty around
-**Dublin, CA (94568)**. You sign in with your name; it recommends one real local
-run, learns from each Accept/Skip, and adapts — talking to *you* in the second
-person. Each person's memory is isolated by name in **HydraDB**, so the next
-driver who opens the app builds their own from scratch.
+**Dublin, CA (94568)**. You enter your **name** and **home address** and drop a
+**pin for your current location** on an interactive map (no live GPS). From your
+home + current pin it computes each real local run's detour and distance-from-home,
+recommends the best one, learns from each Accept/Skip, and adapts — talking to
+*you* in the second person. Each person's memory is isolated by name in **HydraDB**,
+so the next driver who opens the app builds their own; sign in with the same name
+later and your memory comes back.
 
 > Demo-only proof of concept for an 8-hour memory hackathon (Open Memory Track).
 > See [plan.md](plan.md) for the full build plan and demo script.
@@ -52,18 +55,25 @@ A successful run ends with: `=== ROUND-TRIP COMPLETE: wrote 1 memory, recalled i
 
 ```bash
 .venv/bin/uvicorn app:app --reload --port 8000
-# then open http://localhost:8000 and sign in with your name
-curl 'http://localhost:8000/recommend?user=Anirudha'
+# then open http://localhost:8000, enter name + home address, drop a current-location pin
+# hlat/hlng = home coords (geocoded in the browser), clat/clng = your map pin
+curl 'http://localhost:8000/recommend?user=Anirudha&home=Dublin&hlat=37.7026&hlng=-121.9348&clat=37.7048&clng=-121.8865'
 curl -X POST localhost:8000/decision \
   -H 'content-type: application/json' \
-  -d '{"name":"Anirudha","job_id":"target","action":"skip"}'
+  -d '{"name":"Anirudha","job_id":"target","action":"skip","detour_min":18,"dropoff_mi":6.5}'
 ```
 
-`GET /recommend?user=<name>` recalls *that person's* history from HydraDB (isolated
-by a name slug), sends it plus the open runs to Claude (`anthropic/claude-sonnet-4.6`
-via OpenRouter), and returns one run + a one-sentence "why" addressed to *you*.
-`POST /decision` writes the Accept/Skip back under your name. Every read/write is
-appended to `trace.log`.
+`GET /recommend` recalls *that person's* history from HydraDB (isolated by a name
+slug), computes each run's detour + distance-from-home from the home/current coords
+(haversine over real Dublin coordinates), sends history + runs to Claude
+(`anthropic/claude-sonnet-4.6` via OpenRouter), and returns one run + a one-sentence
+"why" addressed to *you*. `POST /decision` writes the Accept/Skip back under your
+name. Every read/write is appended to `trace.log`.
+
+**Location:** the UI uses Leaflet + OpenStreetMap tiles for the map and
+Nominatim (browser-side, no API key) to geocode your home address. The map pin is
+your current location. Name + home + pin persist in `localStorage`, so the same
+name auto-resumes with its memory.
 
 Optional: `.venv/bin/python seed.py` pre-seeds a returning driver "Maria" with an
 established pattern, so you can sign in as `Maria` and see recall instantly.
