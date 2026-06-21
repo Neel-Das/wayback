@@ -190,7 +190,8 @@ def recommend(driver_id: str) -> dict:
 
 # --- FastAPI app ---
 try:
-    from fastapi import FastAPI
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
 except ImportError:  # allow importing this module for non-web tests
     FastAPI = None
 
@@ -198,6 +199,28 @@ app = FastAPI(title="Deadhead") if FastAPI else None
 
 
 if app:
+    class Decision(BaseModel):
+        driver: str
+        job_id: str
+        action: str  # "accept" | "skip"
+
     @app.get("/health")
     def health():
         return {"ok": True, "drivers": list(DRIVERS), "jobs": len(JOBS)}
+
+    @app.get("/recommend")
+    def get_recommend(driver: str = "maria"):
+        if driver not in DRIVERS:
+            raise HTTPException(404, f"unknown driver {driver!r}")
+        return recommend(driver)
+
+    @app.post("/decision")
+    def post_decision(d: Decision):
+        if d.driver not in DRIVERS:
+            raise HTTPException(404, f"unknown driver {d.driver!r}")
+        if d.job_id not in JOBS_BY_ID:
+            raise HTTPException(404, f"unknown job {d.job_id!r}")
+        if d.action not in ("accept", "skip"):
+            raise HTTPException(400, "action must be 'accept' or 'skip'")
+        written = write_decision(d.driver, JOBS_BY_ID[d.job_id], d.action)
+        return {"ok": True, "written": written}
