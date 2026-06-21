@@ -1,0 +1,2 @@
+# Deadhead — Python deps. Requires Python >= 3.10 (hydradb-sdk constraint).
+hydradb-sdk>=2,<3   # memory layer SDK (pulls httpx, pydantic, anyio, etc.)
