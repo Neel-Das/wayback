@@ -17,7 +17,10 @@ history. Memory lives in **HydraDB**.
       reasoning (via OpenRouter) with strict-JSON output + fallback, and trace
       logging. Terminal-tested: Maria's pick cites her recalled history, Alex's
       says "no history yet."
-- [ ] Block 3 — Seed Maria's history
+- [x] **Block 3 — Seed Maria's history**: [`seed.py`](seed.py) resets and writes
+      her 5 canonical decisions (`infer=True` for pattern extraction) and verifies
+      recall returns both the reject (heavy/late) and accept (near/daytime)
+      patterns. Maria's recommendation now cites her pattern directly.
 - [ ] Block 4 — UI
 - [ ] Block 5 — Live adaptation moment
 - [ ] Block 6 — Trace logging
