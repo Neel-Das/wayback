@@ -31,8 +31,11 @@ def _load_env() -> None:
 
 _load_env()
 
-# Driver's home base. No real GPS/routing — detours and distances are pre-baked.
+import math
+
+# Default home label/center (Dublin, CA). Real home comes from the user at sign-in.
 HOME_AREA = "Dublin, CA 94568"
+DUBLIN_CENTER = (37.7022, -121.9358)
 
 
 def slugify(name: str) -> str:
@@ -41,19 +44,49 @@ def slugify(name: str) -> str:
     return slug or "guest"
 
 
-# --- ~7 delivery runs with REAL Dublin (94568) pickups; pre-baked numbers ---
-# Mixed so some are an easy "near home, light, daytime" lane and some are clearly
-# not (heavy and/or late and/or far). dropoff_mi is distance from your home.
+def haversine_mi(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Great-circle distance in miles between two (lat, lng) points."""
+    r = 3958.8
+    lat1, lon1, lat2, lon2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return round(2 * r * math.asin(math.sqrt(h)), 1)
+
+
+# --- ~7 delivery runs with REAL Dublin (94568) pickups + drop-off areas ---
+# Coordinates are real; detour and distance-from-home are computed per driver from
+# their home address + current pin (no pre-baked distances, no live GPS).
 JOBS = [
-    {"id": "wholefoods", "pickup": "Whole Foods Market, Persimmon Place", "dropoff": "Dublin Ranch",      "detour_min": 5,  "payout": 13, "weight_lbs": 8,  "dropoff_mi": 1.4, "hour": 13},
-    {"id": "crumbl",     "pickup": "Crumbl Cookies, Fallon Gateway",      "dropoff": "Jordan Ranch",      "detour_min": 6,  "payout": 11, "weight_lbs": 4,  "dropoff_mi": 1.1, "hour": 12},
-    {"id": "nordstrom",  "pickup": "Nordstrom Rack, Persimmon Place",     "dropoff": "Downtown Dublin",   "detour_min": 7,  "payout": 14, "weight_lbs": 9,  "dropoff_mi": 2.0, "hour": 14},
-    {"id": "bestbuy",    "pickup": "Best Buy, Hacienda Crossings",        "dropoff": "Pleasanton",        "detour_min": 14, "payout": 24, "weight_lbs": 22, "dropoff_mi": 5.2, "hour": 18},
-    {"id": "target",     "pickup": "Target, Fallon Gateway",             "dropoff": "San Ramon",         "detour_min": 18, "payout": 30, "weight_lbs": 35, "dropoff_mi": 6.5, "hour": 19},
-    {"id": "dicks",      "pickup": "Dick's Sporting Goods, Fallon Gateway","dropoff": "Livermore",        "detour_min": 26, "payout": 42, "weight_lbs": 52, "dropoff_mi": 9.0, "hour": 20},
-    {"id": "ulferts",    "pickup": "Ulferts Center (furniture), Dublin",  "dropoff": "Schaefer Ranch",    "detour_min": 32, "payout": 46, "weight_lbs": 58, "dropoff_mi": 11.0,"hour": 21},
+    {"id": "wholefoods", "pickup": "Whole Foods Market, Persimmon Place",  "pickup_ll": (37.7055, -121.8745), "dropoff": "Dublin Ranch",    "dropoff_ll": (37.7120, -121.8590), "payout": 13, "weight_lbs": 8,  "hour": 13},
+    {"id": "crumbl",     "pickup": "Crumbl Cookies, Fallon Gateway",       "pickup_ll": (37.7065, -121.8640), "dropoff": "Jordan Ranch",    "dropoff_ll": (37.7185, -121.8520), "payout": 11, "weight_lbs": 4,  "hour": 12},
+    {"id": "nordstrom",  "pickup": "Nordstrom Rack, Persimmon Place",      "pickup_ll": (37.7055, -121.8748), "dropoff": "Downtown Dublin", "dropoff_ll": (37.7045, -121.9360), "payout": 14, "weight_lbs": 9,  "hour": 14},
+    {"id": "bestbuy",    "pickup": "Best Buy, Hacienda Crossings",         "pickup_ll": (37.7048, -121.8865), "dropoff": "Pleasanton",      "dropoff_ll": (37.6624, -121.8747), "payout": 24, "weight_lbs": 22, "hour": 18},
+    {"id": "target",     "pickup": "Target, Fallon Gateway",              "pickup_ll": (37.7062, -121.8645), "dropoff": "San Ramon",       "dropoff_ll": (37.7799, -121.9780), "payout": 30, "weight_lbs": 35, "hour": 19},
+    {"id": "dicks",      "pickup": "Dick's Sporting Goods, Fallon Gateway","pickup_ll": (37.7060, -121.8650), "dropoff": "Livermore",       "dropoff_ll": (37.6819, -121.7680), "payout": 42, "weight_lbs": 52, "hour": 20},
+    {"id": "ulferts",    "pickup": "Ulferts Center (furniture), Dublin",   "pickup_ll": (37.7045, -121.9080), "dropoff": "Schaefer Ranch",  "dropoff_ll": (37.7035, -121.9690), "payout": 46, "weight_lbs": 58, "hour": 21},
 ]
 JOBS_BY_ID = {j["id"]: j for j in JOBS}
+
+AVG_MPH = 25  # local surface-street estimate for turning detour miles into minutes
+
+
+def route_metrics(job: dict, home: tuple[float, float], cur: tuple[float, float]) -> dict:
+    """Compute detour + distance-from-home for one run, given home and current pin.
+
+    Detour = extra miles of (current -> pickup -> dropoff -> home) over driving
+    straight home (current -> home). This is exactly the deadhead cost.
+    """
+    legs = (
+        haversine_mi(cur, job["pickup_ll"])
+        + haversine_mi(job["pickup_ll"], job["dropoff_ll"])
+        + haversine_mi(job["dropoff_ll"], home)
+    )
+    detour_mi = round(max(0.0, legs - haversine_mi(cur, home)), 1)
+    return {
+        "detour_min": round(detour_mi / AVG_MPH * 60),
+        "detour_mi": detour_mi,
+        "dropoff_mi": haversine_mi(job["dropoff_ll"], home),
+        "to_pickup_mi": haversine_mi(cur, job["pickup_ll"]),
+    }
 
 # --- HydraDB memory layer (the only persistence) ---
 TENANT = "deadhead"
@@ -105,13 +138,14 @@ def recall_history(user_slug: str, query: str | None = None, max_results: int = 
     return [{"text": c.chunk_content, "score": c.relevancy_score} for c in chunks]
 
 
-def write_decision(user_slug: str, name: str, job: dict, action: str) -> dict:
+def write_decision(user_slug: str, name: str, job: dict, action: str,
+                   detour_min: float, dropoff_mi: float) -> dict:
     """Write one accept/skip run back to HydraDB as a first-person memory."""
     verb = "accepted" if action == "accept" else "skipped"
     text = (
         f"I ({name}) {verb} a delivery run picking up from {job['pickup']} "
         f"dropping in {job['dropoff']}: {job['weight_lbs']} lbs, hour {job['hour']}, "
-        f"{job['detour_min']} min detour, {job['dropoff_mi']} mi from home, ${job['payout']} payout."
+        f"{round(detour_min)} min detour, {dropoff_mi} mi from home, ${job['payout']} payout."
     )
     resp = hydra().context.ingest(
         tenant_id=TENANT,
@@ -144,12 +178,12 @@ _SYSTEM = (
 )
 
 
-def _fallback_job() -> dict:
-    """Used only if Claude output can't be parsed: closest/shortest-detour run."""
-    return min(JOBS, key=lambda j: (j["detour_min"], j["weight_lbs"]))
+def _fallback_job(enriched: list[dict]) -> dict:
+    """Used only if Claude output can't be parsed: lowest-detour run."""
+    return min(enriched, key=lambda j: (j["detour_min"], j["weight_lbs"]))
 
 
-def _ask_claude(name: str, history: list[dict]) -> dict:
+def _ask_claude(name: str, home_label: str, history: list[dict], enriched: list[dict]) -> dict:
     """Send recalled history + open runs to Claude (via OpenRouter); return {job_id, reason}."""
     import httpx
     import net_fix
@@ -158,12 +192,14 @@ def _ask_claude(name: str, history: list[dict]) -> dict:
     hist_lines = [f"- {m['text']}" for m in history] or ["(no history yet — this is their first run)"]
     job_lines = [
         f"- id={j['id']}: pick up {j['pickup']}, drop in {j['dropoff']}, "
-        f"{j['detour_min']} min detour, {j['weight_lbs']} lbs, ${j['payout']}, "
-        f"{j['dropoff_mi']} mi from home, hour {j['hour']}"
-        for j in JOBS
+        f"{j['detour_min']} min detour ({j['detour_mi']} extra mi), {j['weight_lbs']} lbs, "
+        f"${j['payout']}, drop-off is {j['dropoff_mi']} mi from home, hour {j['hour']}"
+        for j in enriched
     ]
     user = (
-        f"The driver's name is {name}. Home base: {HOME_AREA}.\n\n"
+        f"The driver's name is {name}. They are heading home to {home_label}, and "
+        f"detour/distance numbers below are computed from their real home and current "
+        f"location.\n\n"
         f"What you remember about this driver:\n" + "\n".join(hist_lines) + "\n\n"
         f"Open runs right now:\n" + "\n".join(job_lines) + "\n\n"
         f"Pick the best run for {name} and tell them why, speaking to them as 'you'. "
@@ -197,19 +233,38 @@ def _ask_claude(name: str, history: list[dict]) -> dict:
             raise ValueError(f"unknown job_id {job_id!r}")
         return {"job_id": job_id, "reason": out.get("reason", ""), "parsed": True}
     except Exception as e:
-        fb = _fallback_job()
+        fb = _fallback_job(enriched)
         return {"job_id": fb["id"], "reason": f"(fallback: {e})", "parsed": False}
 
 
-def recommend(name: str) -> dict:
-    """Full agent loop step for a named person: recall -> reason -> one run + why."""
+def _enrich(home: tuple[float, float], cur: tuple[float, float]) -> list[dict]:
+    """Build per-run dicts with computed metrics + JSON-friendly coords."""
+    out = []
+    for j in JOBS:
+        m = route_metrics(j, home, cur)
+        out.append({
+            "id": j["id"], "pickup": j["pickup"], "dropoff": j["dropoff"],
+            "weight_lbs": j["weight_lbs"], "payout": j["payout"], "hour": j["hour"],
+            "pickup_ll": list(j["pickup_ll"]), "dropoff_ll": list(j["dropoff_ll"]),
+            **m,
+        })
+    return out
+
+
+def recommend(name: str, home: tuple[float, float], cur: tuple[float, float],
+              home_label: str = HOME_AREA) -> dict:
+    """Full agent loop step: recall -> reason over real geography -> one run + why."""
     slug = slugify(name)
     history = recall_history(slug)
-    pick = _ask_claude(name, history)
+    enriched = _enrich(home, cur)
+    by_id = {j["id"]: j for j in enriched}
+    pick = _ask_claude(name, home_label, history, enriched)
     return {
         "user": slug,
         "name": name,
-        "job": JOBS_BY_ID[pick["job_id"]],
+        "home_ll": list(home),
+        "current_ll": list(cur),
+        "job": by_id[pick["job_id"]],
         "reason": pick["reason"],
         "parsed": pick["parsed"],
         "history": history,
@@ -233,6 +288,8 @@ if app:
         name: str
         job_id: str
         action: str  # "accept" | "skip"
+        detour_min: float
+        dropoff_mi: float
 
     @app.get("/", response_class=HTMLResponse)
     def index():
@@ -243,10 +300,11 @@ if app:
         return {"ok": True, "home": HOME_AREA, "jobs": len(JOBS)}
 
     @app.get("/recommend")
-    def get_recommend(user: str):
+    def get_recommend(user: str, hlat: float, hlng: float, clat: float, clng: float,
+                      home: str = HOME_AREA):
         if not user.strip():
             raise HTTPException(400, "name is required")
-        return recommend(user.strip())
+        return recommend(user.strip(), (hlat, hlng), (clat, clng), home_label=home)
 
     @app.post("/decision")
     def post_decision(d: Decision):
@@ -256,5 +314,6 @@ if app:
             raise HTTPException(404, f"unknown job {d.job_id!r}")
         if d.action not in ("accept", "skip"):
             raise HTTPException(400, "action must be 'accept' or 'skip'")
-        written = write_decision(slugify(d.name), d.name.strip(), JOBS_BY_ID[d.job_id], d.action)
+        written = write_decision(slugify(d.name), d.name.strip(), JOBS_BY_ID[d.job_id],
+                                 d.action, d.detour_min, d.dropoff_mi)
         return {"ok": True, "written": written}
