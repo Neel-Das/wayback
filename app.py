@@ -109,7 +109,8 @@ def write_decision(driver_id: str, job: dict, action: str) -> dict:
         tenant_id=TENANT,
         sub_tenant_id=driver_id,
         type="memory",
-        memories=json.dumps([{"text": text}]),
+        # infer=True -> HydraDB extracts the preference pattern from the sentence.
+        memories=json.dumps([{"text": text, "infer": True}]),
     )
     mem_id = resp.data.results[0].id if resp.data.results else None
     _trace("WRITE", driver_id, f"action={action} job={job['id']} mem_id={mem_id} text={text!r}",
