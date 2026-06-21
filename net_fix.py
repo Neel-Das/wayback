@@ -16,7 +16,9 @@ constructing the HydraDB client:  `import net_fix; net_fix.install()`
 import socket
 import subprocess
 
-API_HOST = "api.hydradb.com"
+# All external hosts the app talks to; CPython can't resolve any of them on the
+# dev machine, so each must be pinned.
+DEFAULT_HOSTS = ("api.hydradb.com", "openrouter.ai")
 _installed = False
 
 
@@ -32,7 +34,7 @@ def _resolve_via_system(host: str) -> str | None:
         return None
 
 
-def install(hosts: tuple[str, ...] = (API_HOST,)) -> dict[str, str]:
+def install(hosts: tuple[str, ...] = DEFAULT_HOSTS) -> dict[str, str]:
     """Pin the given hostnames to their system-resolved IPs. Idempotent."""
     global _installed
     pins: dict[str, str] = {}

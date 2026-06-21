@@ -117,8 +117,9 @@ def write_decision(driver_id: str, job: dict, action: str) -> dict:
     return {"memory_id": mem_id, "text": text}
 
 
-# --- Claude reasoning brain ---
-CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-sonnet-4-6")
+# --- Claude reasoning brain (via OpenRouter, OpenAI-compatible) ---
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+CLAUDE_MODEL = os.environ.get("OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6")
 
 _SYSTEM = (
     "You are a dispatch assistant for a gig delivery driver heading home empty. "
@@ -137,8 +138,10 @@ def _fallback_job() -> dict:
 
 
 def _ask_claude(driver_id: str, history: list[dict]) -> dict:
-    """Send recalled history + open jobs to Claude; return {job_id, reason}."""
-    from anthropic import Anthropic
+    """Send recalled history + open jobs to Claude (via OpenRouter); return {job_id, reason}."""
+    import httpx
+    import net_fix
+    net_fix.install()  # pin openrouter.ai for the dev-machine resolver
 
     name = DRIVERS.get(driver_id, {}).get("name", driver_id)
     hist_lines = [f"- {m['text']}" for m in history] or ["(no history yet)"]
@@ -153,14 +156,24 @@ def _ask_claude(driver_id: str, history: list[dict]) -> dict:
         f"Open jobs:\n" + "\n".join(job_lines) + "\n\n"
         "Pick the best job for this driver. Strict JSON only."
     )
-    client = Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
-    msg = client.messages.create(
-        model=CLAUDE_MODEL,
-        max_tokens=300,
-        system=_SYSTEM,
-        messages=[{"role": "user", "content": user}],
+    resp = httpx.post(
+        OPENROUTER_URL,
+        headers={
+            "Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}",
+            "X-OpenRouter-Title": "Deadhead",
+        },
+        json={
+            "model": CLAUDE_MODEL,
+            "max_tokens": 300,
+            "messages": [
+                {"role": "system", "content": _SYSTEM},
+                {"role": "user", "content": user},
+            ],
+        },
+        timeout=60,
     )
-    raw = "".join(b.text for b in msg.content if b.type == "text").strip()
+    resp.raise_for_status()
+    raw = resp.json()["choices"][0]["message"]["content"].strip()
     # tolerate accidental code fences
     if raw.startswith("```"):
         raw = raw.strip("`").split("\n", 1)[-1].rsplit("```", 1)[0]
