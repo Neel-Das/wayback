@@ -65,13 +65,23 @@ def verify(driver: str) -> bool:
     return ok
 
 
-if __name__ == "__main__":
+def restore_demo_state() -> bool:
+    """Return the whole demo to its clean baseline: Maria = 5 seed, Alex = empty.
+
+    Run this before every rehearsal/recording so stray clicks don't leak in.
+    """
     import time
 
-    removed = reset(DRIVER)
-    print(f"reset: removed {removed} existing memories")
-    ids = seed(DRIVER)
-    print(f"seeded {len(ids)} memories")
+    print(f"reset maria: removed {reset('maria')} existing memories")
+    print(f"seeded {len(seed('maria'))} memories for maria")
+    print(f"reset alex: removed {reset('alex')} existing memories (kept empty)")
     time.sleep(10)  # let ingestion settle before recall
-    ok = verify(DRIVER)
-    print("\n=== SEED COMPLETE ===" if ok else "\n=== SEED WEAK — consider adding more entries ===")
+    ok = verify("maria")
+    alex_hits = len(app.recall_history("alex"))
+    print(f"alex recall hits: {alex_hits} (want 0)")
+    return ok and alex_hits == 0
+
+
+if __name__ == "__main__":
+    ok = restore_demo_state()
+    print("\n=== DEMO STATE RESTORED ===" if ok else "\n=== STATE NOT CLEAN — check output above ===")
