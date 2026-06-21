@@ -1,87 +1,69 @@
 """
-Block 3 — seed Maria's history into HydraDB and verify recall returns it.
+Optional demo helper — pre-seed a "returning driver" so you can show recall
+instantly, and reset any person's memory.
 
-Maria's pattern (per plan.md): rejects heavy + late, accepts short-detour +
-near-home + daytime. Recall quality depends entirely on this seed.
+The app needs no seeding to work: sign in with any name and your memory builds
+live. But for a demo it's nice to sign in as an established driver and see the
+agent already know your lane. This seeds "Maria" with a clear pattern: she grabs
+light, near-home, daytime runs and skips heavy/late/far ones (real 94568 routes).
 
-Run: .venv/bin/python seed.py
-Re-running is safe: it resets Maria's memory first, so the seed stays exactly 5.
+Usage:
+  .venv/bin/python seed.py            # seed Maria (default)
+  .venv/bin/python seed.py reset Sam  # wipe one person's memory
 """
 
 import json
+import sys
+import time
 
-import app  # reuse the backend's HydraDB client, tenant, and trace logger
+import app  # reuse the backend's HydraDB client, tenant, trace logger, slugify
 
-DRIVER = "maria"
+DEMO_NAME = "Maria"
 
-# 5 canonical past decisions. Plain-English sentences; HydraDB infers the pattern.
+# 5 past runs encoding the pattern, phrased first-person like live writes.
 SEED = [
-    "Maria skipped a delivery job: 38 lbs, hour 15, 10 min detour, 4 mi from home, $30 payout. Too heavy.",
-    "Maria skipped a delivery job: 12 lbs, hour 23, 7 min detour, 3 mi from home, $20 payout. Too late at night.",
-    "Maria skipped a delivery job: 25 lbs, hour 22, 8 min detour, 5 mi from home, $24 payout. Too heavy and too late.",
-    "Maria accepted a delivery job from a bakery: 7 lbs, hour 13, 5 min detour, 1.1 mi from home, $13 payout. Short detour, near home, daytime.",
-    "Maria accepted a delivery job from a florist: 4 lbs, hour 11, 6 min detour, 1.5 mi from home, $12 payout. Light, near home, daytime.",
+    "I (Maria) skipped a delivery run picking up from Ulferts Center (furniture), Dublin dropping in Schaefer Ranch: 58 lbs, hour 21, 32 min detour, 11.0 mi from home, $46 payout. Too heavy and too far this late.",
+    "I (Maria) skipped a delivery run picking up from Dick's Sporting Goods, Fallon Gateway dropping in Livermore: 52 lbs, hour 20, 26 min detour, 9.0 mi from home, $42 payout. Too heavy and too late.",
+    "I (Maria) skipped a delivery run picking up from Target, Fallon Gateway dropping in San Ramon: 35 lbs, hour 19, 18 min detour, 6.5 mi from home, $30 payout. Heavier and farther than I like.",
+    "I (Maria) accepted a delivery run picking up from Whole Foods Market, Persimmon Place dropping in Dublin Ranch: 8 lbs, hour 13, 5 min detour, 1.4 mi from home, $13 payout. Light, near home, daytime — my lane.",
+    "I (Maria) accepted a delivery run picking up from Crumbl Cookies, Fallon Gateway dropping in Jordan Ranch: 4 lbs, hour 12, 6 min detour, 1.1 mi from home, $11 payout. Quick and close, midday.",
 ]
 
 
-def reset(driver: str) -> int:
-    """Delete all of a driver's existing memories so the seed is reproducible."""
+def reset(name: str) -> int:
+    slug = app.slugify(name)
     listed = app.hydra().context.list(
-        tenant_id=app.TENANT, sub_tenant_id=driver, type="memory", page=1, page_size=100
+        tenant_id=app.TENANT, sub_tenant_id=slug, type="memory", page=1, page_size=100
     )
     ids = [m["memory_id"] for m in (listed.data.user_memories or [])]
     if ids:
-        app.hydra().context.delete(
-            tenant_id=app.TENANT, sub_tenant_id=driver, type="memory", ids=ids
-        )
-        app._trace("DELETE", driver, f"reset removed {len(ids)} memories: {ids}")
+        app.hydra().context.delete(tenant_id=app.TENANT, sub_tenant_id=slug, type="memory", ids=ids)
+        app._trace("DELETE", slug, f"reset removed {len(ids)} memories")
     return len(ids)
 
 
-def seed(driver: str) -> list[str]:
-    """Write the canonical history in one batch, with pattern inference on."""
+def seed(name: str) -> list[str]:
+    slug = app.slugify(name)
     items = [{"text": t, "infer": True} for t in SEED]
     resp = app.hydra().context.ingest(
-        tenant_id=app.TENANT, sub_tenant_id=driver, type="memory",
-        memories=json.dumps(items),
+        tenant_id=app.TENANT, sub_tenant_id=slug, type="memory", memories=json.dumps(items)
     )
     ids = [r.id for r in resp.data.results]
-    app._trace("SEED", driver, f"wrote {resp.data.success_count} memories ids={ids}",
-               resp.meta.request_id)
+    app._trace("SEED", slug, f"wrote {resp.data.success_count} memories", resp.meta.request_id)
     return ids
 
 
-def verify(driver: str) -> bool:
-    """Recall must return memories covering both reject (heavy/late) and accept (near/daytime)."""
-    hits = app.recall_history(driver)
-    print(f"\nRecall for {driver}: {len(hits)} hit(s)")
-    for h in hits:
-        print(f"  [{h['score']:.3f}] {h['text']}")
-    blob = " ".join(h["text"].lower() for h in hits)
-    has_reject = ("skipped" in blob) and ("heavy" in blob or "late" in blob)
-    has_accept = ("accepted" in blob) and ("near home" in blob or "daytime" in blob)
-    ok = len(hits) >= 4 and has_reject and has_accept
-    print(f"pattern present -> rejects:{has_reject}  accepts:{has_accept}  -> {'OK' if ok else 'WEAK'}")
-    return ok
-
-
-def restore_demo_state() -> bool:
-    """Return the whole demo to its clean baseline: Maria = 5 seed, Alex = empty.
-
-    Run this before every rehearsal/recording so stray clicks don't leak in.
-    """
-    import time
-
-    print(f"reset maria: removed {reset('maria')} existing memories")
-    print(f"seeded {len(seed('maria'))} memories for maria")
-    print(f"reset alex: removed {reset('alex')} existing memories (kept empty)")
-    time.sleep(10)  # let ingestion settle before recall
-    ok = verify("maria")
-    alex_hits = len(app.recall_history("alex"))
-    print(f"alex recall hits: {alex_hits} (want 0)")
-    return ok and alex_hits == 0
-
-
 if __name__ == "__main__":
-    ok = restore_demo_state()
-    print("\n=== DEMO STATE RESTORED ===" if ok else "\n=== STATE NOT CLEAN — check output above ===")
+    if len(sys.argv) >= 3 and sys.argv[1] == "reset":
+        n = sys.argv[2]
+        print(f"reset {n}: removed {reset(n)} memories")
+        sys.exit(0)
+
+    print(f"reset {DEMO_NAME}: removed {reset(DEMO_NAME)} existing memories")
+    print(f"seeded {len(seed(DEMO_NAME))} runs for {DEMO_NAME}")
+    time.sleep(10)
+    hits = app.recall_history(app.slugify(DEMO_NAME))
+    print(f"\nRecall for {DEMO_NAME}: {len(hits)} hit(s)")
+    for h in hits:
+        print(f"  [{h['score']:.3f}] {h['text'].splitlines()[0]}")
+    print("\n=== DEMO DRIVER SEEDED — sign in as 'Maria' to see recall instantly ===")

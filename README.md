@@ -1,8 +1,10 @@
 # Deadhead
 
-A delivery-matching agent for drivers heading home empty. The twist: it
-*remembers* each driver across sessions and adapts its recommendation to their
-history. Memory lives in **HydraDB**.
+A personal delivery-matching agent for drivers heading home empty around
+**Dublin, CA (94568)**. You sign in with your name; it recommends one real local
+run, learns from each Accept/Skip, and adapts — talking to *you* in the second
+person. Each person's memory is isolated by name in **HydraDB**, so the next
+driver who opens the app builds their own from scratch.
 
 > Demo-only proof of concept for an 8-hour memory hackathon (Open Memory Track).
 > See [plan.md](plan.md) for the full build plan and demo script.
@@ -44,23 +46,28 @@ cp .env.example .env        # then paste your real HYDRA_DB_API_KEY
 
 A successful run ends with: `=== ROUND-TRIP COMPLETE: wrote 1 memory, recalled it back ✓ ===`
 
-### Run the backend (Block 2)
+### Run the backend
 
 `.env` needs both `HYDRA_DB_API_KEY` and `OPENROUTER_API_KEY` (see `.env.example`).
 
 ```bash
 .venv/bin/uvicorn app:app --reload --port 8000
-curl 'http://localhost:8000/recommend?driver=maria'
-curl 'http://localhost:8000/recommend?driver=alex'
+# then open http://localhost:8000 and sign in with your name
+curl 'http://localhost:8000/recommend?user=Anirudha'
 curl -X POST localhost:8000/decision \
   -H 'content-type: application/json' \
-  -d '{"driver":"maria","job_id":"electronics","action":"skip"}'
+  -d '{"name":"Anirudha","job_id":"target","action":"skip"}'
 ```
 
-`GET /recommend` recalls the driver's history from HydraDB, sends it plus the open
-jobs to Claude (`anthropic/claude-sonnet-4.6` via OpenRouter), and returns one job
-+ a one-sentence "why." `POST /decision` writes the accept/skip back to HydraDB.
-Every read/write is appended to `trace.log`.
+`GET /recommend?user=<name>` recalls *that person's* history from HydraDB (isolated
+by a name slug), sends it plus the open runs to Claude (`anthropic/claude-sonnet-4.6`
+via OpenRouter), and returns one run + a one-sentence "why" addressed to *you*.
+`POST /decision` writes the Accept/Skip back under your name. Every read/write is
+appended to `trace.log`.
+
+Optional: `.venv/bin/python seed.py` pre-seeds a returning driver "Maria" with an
+established pattern, so you can sign in as `Maria` and see recall instantly.
+`seed.py reset <name>` wipes one person's memory.
 
 ## HydraDB integration (the real API)
 
@@ -72,8 +79,8 @@ Every read/write is appended to `trace.log`.
 | Memory layer | `from hydra_db import HydraDB` (base URL `https://api.hydradb.com`) |
 | Create tenant | `client.tenants.create(tenant_id="deadhead")` |
 | Confirm infra ready | `client.tenants.status(...).data.infra.ready_for_ingestion` |
-| Per-driver isolation | `sub_tenant_id="maria"` / `"alex"` on ingest + query |
-| Write a decision | `client.context.ingest(tenant_id=..., sub_tenant_id=..., type="memory", memories='[{"text": "..."}]')` |
+| Per-person isolation | `sub_tenant_id=slug(name)` on ingest + query (one per driver) |
+| Write a decision | `client.context.ingest(tenant_id=..., sub_tenant_id=..., type="memory", memories='[{"text": "...", "infer": true}]')` |
 | Recall history | `client.query(tenant_id=..., sub_tenant_id=..., type="memory", query="...")` |
 
 - A memory item is `{"text": "..."}` (a JSON list of these in `memories`).
