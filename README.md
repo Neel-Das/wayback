@@ -21,7 +21,11 @@ history. Memory lives in **HydraDB**.
       her 5 canonical decisions (`infer=True` for pattern extraction) and verifies
       recall returns both the reject (heavy/late) and accept (near/daytime)
       patterns. Maria's recommendation now cites her pattern directly.
-- [ ] Block 4 — UI
+- [x] **Block 4 — UI**: [`index.html`](index.html) served at `GET /` — phone-sized
+      page with a Maria/Alex toggle, a recommendation card (pickup, "recalled N past
+      decisions" badge, the "why," a stats grid) and Accept/Skip buttons that POST a
+      decision and auto-refresh. `seed.py restore_demo_state()` resets the baseline
+      (Maria = 5 seed, Alex = empty) before a rehearsal.
 - [ ] Block 5 — Live adaptation moment
 - [ ] Block 6 — Trace logging
 - [ ] Block 7 — Polish + rehearse
