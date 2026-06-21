@@ -1,2 +1,5 @@
 # Deadhead — Python deps. Requires Python >= 3.10 (hydradb-sdk constraint).
-hydradb-sdk>=2,<3   # memory layer SDK (pulls httpx, pydantic, anyio, etc.)
+hydradb-sdk>=2,<3        # memory layer SDK (pulls httpx, pydantic, anyio, etc.)
+anthropic>=0.111,<1      # Claude reasoning brain
+fastapi>=0.138,<1        # backend web framework
+uvicorn[standard]>=0.49  # ASGI server
