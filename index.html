@@ -15,24 +15,39 @@
     font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     display: flex; justify-content: center;
   }
-  #app { width: 100%; max-width: 420px; min-height: 100vh; padding: 20px 16px 40px; }
+  #app { width: 100%; max-width: 420px; min-height: 100vh; padding: 22px 16px 40px; }
   header h1 { margin: 0; font-size: 22px; letter-spacing: .3px; }
   header p { margin: 2px 0 18px; color: var(--muted); font-size: 13px; }
 
-  .toggle { display: flex; gap: 8px; margin-bottom: 18px; }
-  .toggle button {
-    flex: 1; padding: 10px; border-radius: 12px; border: 1px solid var(--line);
-    background: var(--card); color: var(--muted); font-weight: 600; cursor: pointer;
+  .hidden { display: none !important; }
+
+  /* name entry */
+  .signin { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
+  .signin label { font-size: 13px; color: var(--muted); }
+  .signin input {
+    width: 100%; margin: 10px 0 14px; padding: 13px; font-size: 17px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 12px; color: var(--ink);
   }
-  .toggle button.active { color: var(--ink); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .signin input:focus { outline: none; border-color: var(--accent); }
+  .primary {
+    width: 100%; padding: 14px; border: none; border-radius: 14px;
+    background: var(--accent); color: #04122e; font-size: 16px; font-weight: 700; cursor: pointer;
+  }
+
+  /* who-bar */
+  .whobar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  .whobar .who { font-weight: 700; }
+  .whobar .who span { color: var(--muted); font-weight: 400; font-size: 13px; }
+  .whobar button { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 13px; }
 
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; }
-  .pickup { font-size: 19px; font-weight: 700; }
+  .pickup { font-size: 18px; font-weight: 700; }
+  .route { color: var(--muted); font-size: 13px; margin-top: 2px; }
   .memtag {
-    display: inline-block; margin: 10px 0 4px; font-size: 12px; color: var(--accent);
+    display: inline-block; margin: 12px 0 4px; font-size: 12px; color: var(--accent);
     background: rgba(91,157,255,.12); padding: 3px 9px; border-radius: 999px;
   }
-  .why { margin: 8px 0 16px; color: var(--ink); }
+  .why { margin: 8px 0 16px; font-size: 16px; }
   .why .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
 
   .stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 18px; }
@@ -54,30 +69,71 @@
 <main id="app">
   <header>
     <h1>Deadhead</h1>
-    <p>Heading home empty? Here's the one to grab.</p>
+    <p>Heading home empty around Dublin? I'll learn your lane.</p>
   </header>
 
-  <div class="toggle" id="toggle">
-    <button data-driver="maria" class="active">Maria</button>
-    <button data-driver="alex">Alex</button>
-  </div>
+  <!-- Screen 1: who are you -->
+  <section id="signin" class="signin">
+    <label for="name">What's your name?</label>
+    <input id="name" autocomplete="given-name" placeholder="e.g. Anirudha" />
+    <button class="primary" id="start">Start driving</button>
+    <p class="muted" style="margin:12px 0 0;font-size:12px">
+      I keep a separate memory per name. Sign in with your name and I'll remember
+      what you grab; the next driver gets their own.
+    </p>
+  </section>
 
-  <div id="card" class="card"><span class="muted">Loading…</span></div>
-  <div id="toast" class="toast"></div>
+  <!-- Screen 2: your recommendation -->
+  <section id="driver" class="hidden">
+    <div class="whobar">
+      <div class="who" id="who"></div>
+      <button id="switch">Not you? Switch driver</button>
+    </div>
+    <div id="card" class="card"><span class="muted">Loading…</span></div>
+    <div id="toast" class="toast"></div>
+  </section>
 </main>
 
 <script>
-  let driver = "maria";
-  let current = null;        // current recommended job + meta
+  // When opened as a static file (no http origin) relative URLs can't resolve,
+  // so target the local backend explicitly in that case.
+  const API = location.protocol.startsWith("http") ? "" : "http://localhost:8000";
   const $ = (id) => document.getElementById(id);
+  let name = localStorage.getItem("deadhead_name") || "";
+  let current = null;
 
-  function toast(msg) { $("toast").textContent = msg || ""; }
+  function show(screen) {
+    $("signin").classList.toggle("hidden", screen !== "signin");
+    $("driver").classList.toggle("hidden", screen !== "driver");
+  }
+  function toast(m) { $("toast").textContent = m || ""; }
+
+  function signIn() {
+    const v = $("name").value.trim();
+    if (!v) { $("name").focus(); return; }
+    name = v;
+    localStorage.setItem("deadhead_name", name);
+    enter();
+  }
+  function signOut() {
+    localStorage.removeItem("deadhead_name");
+    name = ""; current = null;
+    $("name").value = "";
+    show("signin");
+    $("name").focus();
+  }
+
+  function enter() {
+    $("who").innerHTML = `${name} <span>· home in Dublin 94568</span>`;
+    show("driver");
+    loadRecommendation();
+  }
 
   async function loadRecommendation() {
-    $("card").innerHTML = '<span class="muted">Thinking…</span>';
+    $("card").innerHTML = '<span class="muted">Thinking about your next run…</span>';
     toast("");
     try {
-      const r = await fetch(`/recommend?driver=${driver}`);
+      const r = await fetch(`${API}/recommend?user=${encodeURIComponent(name)}`);
       if (!r.ok) throw new Error(await r.text());
       current = await r.json();
       renderCard(current);
@@ -89,19 +145,20 @@
   function renderCard(rec) {
     const j = rec.job, n = rec.history.length;
     const memTag = n > 0
-      ? `<span class="memtag">★ recalled ${n} past ${n === 1 ? "decision" : "decisions"}</span>`
-      : `<span class="memtag" style="color:var(--muted);background:rgba(154,166,182,.12)">no history yet</span>`;
+      ? `<span class="memtag">★ I remember ${n} of your past ${n === 1 ? "run" : "runs"}</span>`
+      : `<span class="memtag" style="color:var(--muted);background:rgba(154,166,182,.12)">first run — I'll start learning your lane</span>`;
     $("card").innerHTML = `
       <div class="pickup">${j.pickup}</div>
+      <div class="route">→ drop in ${j.dropoff} · ${j.dropoff_mi} mi from home</div>
       ${memTag}
-      <div class="why"><span class="label">Why this one</span><br>${rec.reason}</div>
+      <div class="why"><span class="label">Why this one for you</span><br>${rec.reason}</div>
       <div class="stats">
         <div class="stat"><b>${j.detour_min}m</b><span>detour</span></div>
         <div class="stat"><b>${j.weight_lbs} lb</b><span>weight</span></div>
         <div class="stat"><b>$${j.payout}</b><span>payout</span></div>
         <div class="stat"><b>${j.dropoff_mi} mi</b><span>from home</span></div>
         <div class="stat"><b>${j.hour}:00</b><span>drop time</span></div>
-        <div class="stat"><b>${j.id}</b><span>job id</span></div>
+        <div class="stat"><b>${j.dropoff}</b><span>area</span></div>
       </div>
       <div class="actions">
         <button class="accept" id="btn-accept">Accept</button>
@@ -115,15 +172,15 @@
     if (!current) return;
     const job = current.job;
     for (const b of document.querySelectorAll(".actions button")) b.disabled = true;
-    toast(`Saving "${action}" to memory…`);
+    toast(`Saving "${action}" to your memory…`);
     try {
-      const r = await fetch("/decision", {
+      const r = await fetch(`${API}/decision`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ driver, job_id: job.id, action }),
+        body: JSON.stringify({ name, job_id: job.id, action }),
       });
       if (!r.ok) throw new Error(await r.text());
-      toast(`${action === "accept" ? "Accepted" : "Skipped"} ${job.pickup} — remembered. Re-checking…`);
+      toast(`${action === "accept" ? "Accepted" : "Skipped"} ${job.pickup} — got it. Finding your next…`);
       await loadRecommendation();
     } catch (e) {
       toast("Error: " + e.message);
@@ -131,15 +188,11 @@
     }
   }
 
-  $("toggle").addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-driver]");
-    if (!btn) return;
-    driver = btn.dataset.driver;
-    for (const b of $("toggle").children) b.classList.toggle("active", b === btn);
-    loadRecommendation();
-  });
+  $("start").onclick = signIn;
+  $("name").addEventListener("keydown", (e) => { if (e.key === "Enter") signIn(); });
+  $("switch").onclick = signOut;
 
-  loadRecommendation();
+  if (name) enter(); else { show("signin"); $("name").focus(); }
 </script>
 </body>
 </html>
