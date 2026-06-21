@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Deadhead</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <style>
   :root {
     --bg: #0e1116; --card: #171b22; --line: #262c36; --ink: #e8ecf2;
@@ -15,52 +16,55 @@
     font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     display: flex; justify-content: center;
   }
-  #app { width: 100%; max-width: 420px; min-height: 100vh; padding: 22px 16px 40px; }
+  #app { width: 100%; max-width: 440px; min-height: 100vh; padding: 22px 16px 40px; }
   header h1 { margin: 0; font-size: 22px; letter-spacing: .3px; }
   header p { margin: 2px 0 18px; color: var(--muted); font-size: 13px; }
-
   .hidden { display: none !important; }
 
-  /* name entry */
-  .signin { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px; }
-  .signin label { font-size: 13px; color: var(--muted); }
-  .signin input {
-    width: 100%; margin: 10px 0 14px; padding: 13px; font-size: 17px;
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; }
+  label { font-size: 13px; color: var(--muted); }
+  input {
+    width: 100%; margin: 8px 0 14px; padding: 13px; font-size: 16px;
     background: var(--bg); border: 1px solid var(--line); border-radius: 12px; color: var(--ink);
   }
-  .signin input:focus { outline: none; border-color: var(--accent); }
-  .primary {
-    width: 100%; padding: 14px; border: none; border-radius: 14px;
-    background: var(--accent); color: #04122e; font-size: 16px; font-weight: 700; cursor: pointer;
+  input:focus { outline: none; border-color: var(--accent); }
+  .row { display: flex; gap: 8px; align-items: flex-end; }
+  .row input { margin-bottom: 0; }
+  .btn {
+    padding: 13px 16px; border: none; border-radius: 12px; font-size: 15px; font-weight: 700; cursor: pointer;
+    background: var(--card); color: var(--ink); border: 1px solid var(--line); white-space: nowrap;
   }
+  .primary { width: 100%; margin-top: 14px; background: var(--accent); color: #04122e; border: none; }
+  .primary:disabled { opacity: .45; cursor: default; }
 
-  /* who-bar */
+  #map { height: 280px; border-radius: 14px; margin: 6px 0 4px; border: 1px solid var(--line); }
+  #routemap { height: 180px; border-radius: 12px; margin: 12px 0 4px; border: 1px solid var(--line); }
+  .hint { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+  .geo-ok { color: var(--good); }
+  .geo-bad { color: var(--bad); }
+
   .whobar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
   .whobar .who { font-weight: 700; }
   .whobar .who span { color: var(--muted); font-weight: 400; font-size: 13px; }
   .whobar button { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 13px; }
 
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; }
   .pickup { font-size: 18px; font-weight: 700; }
   .route { color: var(--muted); font-size: 13px; margin-top: 2px; }
   .memtag {
     display: inline-block; margin: 12px 0 4px; font-size: 12px; color: var(--accent);
     background: rgba(91,157,255,.12); padding: 3px 9px; border-radius: 999px;
   }
-  .why { margin: 8px 0 16px; font-size: 16px; }
+  .why { margin: 8px 0 14px; font-size: 16px; }
   .why .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
-
-  .stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin: 14px 0 16px; }
   .stat { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px; text-align: center; }
   .stat b { display: block; font-size: 16px; }
   .stat span { font-size: 11px; color: var(--muted); }
-
   .actions { display: flex; gap: 10px; }
   .actions button { flex: 1; padding: 14px; border-radius: 14px; border: none; font-size: 16px; font-weight: 700; cursor: pointer; }
   .accept { background: var(--good); color: #042913; }
   .skip { background: transparent; color: var(--bad); border: 1px solid var(--bad) !important; }
   button:disabled { opacity: .5; cursor: default; }
-
   .toast { margin-top: 14px; text-align: center; font-size: 13px; color: var(--muted); min-height: 18px; }
   .muted { color: var(--muted); }
 </style>
@@ -69,17 +73,29 @@
 <main id="app">
   <header>
     <h1>Deadhead</h1>
-    <p>Heading home empty around Dublin? I'll learn your lane.</p>
+    <p>Heading home empty around Dublin? Tell me where home is and where you are now — I'll learn your lane.</p>
   </header>
 
-  <!-- Screen 1: who are you -->
-  <section id="signin" class="signin">
-    <label for="name">What's your name?</label>
+  <!-- Screen 1: who + where -->
+  <section id="signin" class="panel">
+    <label for="name">Your name</label>
     <input id="name" autocomplete="given-name" placeholder="e.g. Anirudha" />
-    <button class="primary" id="start">Start driving</button>
-    <p class="muted" style="margin:12px 0 0;font-size:12px">
-      I keep a separate memory per name. Sign in with your name and I'll remember
-      what you grab; the next driver gets their own.
+
+    <label for="home">Home address</label>
+    <div class="row">
+      <input id="home" autocomplete="street-address" placeholder="7950 Dublin Blvd, Dublin, CA 94568" />
+      <button class="btn" id="findHome">Find</button>
+    </div>
+    <p class="hint" id="homeStatus">I'll route drop-offs toward home.</p>
+
+    <label>Drop a pin on your current location</label>
+    <div id="map"></div>
+    <p class="hint" id="pinStatus">Tap the map to set where you are right now.</p>
+
+    <button class="primary" id="start" disabled>Start driving</button>
+    <p class="hint" style="margin-top:12px">
+      No password — I keep a separate memory per name. Use the same name next time and
+      I'll remember what you grab; a different name starts fresh.
     </p>
   </section>
 
@@ -87,20 +103,33 @@
   <section id="driver" class="hidden">
     <div class="whobar">
       <div class="who" id="who"></div>
-      <button id="switch">Not you? Switch driver</button>
+      <button id="switch">Switch driver</button>
     </div>
-    <div id="card" class="card"><span class="muted">Loading…</span></div>
+    <div id="card" class="panel"><span class="muted">Loading…</span></div>
     <div id="toast" class="toast"></div>
   </section>
 </main>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-  // When opened as a static file (no http origin) relative URLs can't resolve,
-  // so target the local backend explicitly in that case.
   const API = location.protocol.startsWith("http") ? "" : "http://localhost:8000";
   const $ = (id) => document.getElementById(id);
-  let name = localStorage.getItem("deadhead_name") || "";
-  let current = null;
+  const DUBLIN = [37.7022, -121.9358];
+
+  const LS = {
+    get name() { return localStorage.getItem("dh_name") || ""; },
+    get home() { return JSON.parse(localStorage.getItem("dh_home") || "null"); }, // {label,lat,lng}
+    get cur() { return JSON.parse(localStorage.getItem("dh_cur") || "null"); },   // {lat,lng}
+    save(name, home, cur) {
+      localStorage.setItem("dh_name", name);
+      localStorage.setItem("dh_home", JSON.stringify(home));
+      localStorage.setItem("dh_cur", JSON.stringify(cur));
+    },
+    clear() { localStorage.removeItem("dh_name"); localStorage.removeItem("dh_home"); localStorage.removeItem("dh_cur"); },
+  };
+
+  let state = { name: "", home: null, cur: null, current: null };
+  let signMap, homeMarker, curMarker, routeMap;
 
   function show(screen) {
     $("signin").classList.toggle("hidden", screen !== "signin");
@@ -108,23 +137,86 @@
   }
   function toast(m) { $("toast").textContent = m || ""; }
 
-  function signIn() {
-    const v = $("name").value.trim();
-    if (!v) { $("name").focus(); return; }
-    name = v;
-    localStorage.setItem("deadhead_name", name);
+  function refreshStartBtn() {
+    $("start").disabled = !($("name").value.trim() && state.home && state.cur);
+  }
+
+  // --- sign-in map ---
+  function initSignMap() {
+    if (signMap) { signMap.invalidateSize(); return; }
+    signMap = L.map("map").setView(DUBLIN, 12);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: "© OpenStreetMap",
+    }).addTo(signMap);
+    signMap.on("click", (e) => setCurrent(e.latlng.lat, e.latlng.lng));
+    setTimeout(() => signMap.invalidateSize(), 200);
+  }
+  function setCurrent(lat, lng) {
+    state.cur = { lat, lng };
+    if (!curMarker) curMarker = L.marker([lat, lng]).addTo(signMap).bindPopup("You are here");
+    else curMarker.setLatLng([lat, lng]);
+    curMarker.bindPopup("You are here");
+    $("pinStatus").innerHTML = `<span class="geo-ok">📍 current location set (${lat.toFixed(4)}, ${lng.toFixed(4)})</span>`;
+    refreshStartBtn();
+  }
+  function setHomeMarker(lat, lng, label) {
+    const blue = L.icon({
+      iconUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png",
+      shadowUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png",
+      iconSize: [25, 41], iconAnchor: [12, 41],
+    });
+    if (!homeMarker) homeMarker = L.marker([lat, lng], { opacity: 0.85 }).addTo(signMap);
+    else homeMarker.setLatLng([lat, lng]);
+    homeMarker.bindPopup("🏠 " + label);
+    signMap.setView([lat, lng], 13);
+  }
+
+  async function geocode(addr) {
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(addr)}`;
+    const r = await fetch(url, { headers: { "Accept": "application/json" } });
+    const j = await r.json();
+    if (!j.length) throw new Error("address not found");
+    return { lat: parseFloat(j[0].lat), lng: parseFloat(j[0].lon), label: j[0].display_name };
+  }
+
+  async function findHome() {
+    const addr = $("home").value.trim();
+    if (!addr) return;
+    $("homeStatus").textContent = "Looking up…";
+    try {
+      const g = await geocode(addr);
+      state.home = { label: $("home").value.trim(), lat: g.lat, lng: g.lng };
+      $("homeStatus").innerHTML = `<span class="geo-ok">🏠 found: ${g.label}</span>`;
+      setHomeMarker(g.lat, g.lng, state.home.label);
+      refreshStartBtn();
+    } catch (e) {
+      state.home = null;
+      $("homeStatus").innerHTML = `<span class="geo-bad">Couldn't find that address — try adding city/zip.</span>`;
+      refreshStartBtn();
+    }
+  }
+
+  function start() {
+    const name = $("name").value.trim();
+    if (!name || !state.home || !state.cur) return;
+    state.name = name;
+    LS.save(name, state.home, state.cur);
     enter();
   }
-  function signOut() {
-    localStorage.removeItem("deadhead_name");
-    name = ""; current = null;
-    $("name").value = "";
+  function switchDriver() {
+    LS.clear();
+    state = { name: "", home: null, cur: null, current: null };
+    curMarker = homeMarker = null;
+    $("name").value = ""; $("home").value = "";
+    $("homeStatus").textContent = "I'll route drop-offs toward home.";
+    $("pinStatus").textContent = "Tap the map to set where you are right now.";
     show("signin");
-    $("name").focus();
+    initSignMap();
+    refreshStartBtn();
   }
 
   function enter() {
-    $("who").innerHTML = `${name} <span>· home in Dublin 94568</span>`;
+    $("who").innerHTML = `${state.name} <span>· 🏠 ${state.home.label.split(",").slice(0,2).join(",")}</span>`;
     show("driver");
     loadRecommendation();
   }
@@ -132,11 +224,16 @@
   async function loadRecommendation() {
     $("card").innerHTML = '<span class="muted">Thinking about your next run…</span>';
     toast("");
+    const q = new URLSearchParams({
+      user: state.name, home: state.home.label,
+      hlat: state.home.lat, hlng: state.home.lng,
+      clat: state.cur.lat, clng: state.cur.lng,
+    });
     try {
-      const r = await fetch(`${API}/recommend?user=${encodeURIComponent(name)}`);
+      const r = await fetch(`${API}/recommend?${q}`);
       if (!r.ok) throw new Error(await r.text());
-      current = await r.json();
-      renderCard(current);
+      state.current = await r.json();
+      renderCard(state.current);
     } catch (e) {
       $("card").innerHTML = `<span class="muted">Couldn't load: ${e.message}</span>`;
     }
@@ -152,13 +249,14 @@
       <div class="route">→ drop in ${j.dropoff} · ${j.dropoff_mi} mi from home</div>
       ${memTag}
       <div class="why"><span class="label">Why this one for you</span><br>${rec.reason}</div>
+      <div id="routemap"></div>
       <div class="stats">
         <div class="stat"><b>${j.detour_min}m</b><span>detour</span></div>
         <div class="stat"><b>${j.weight_lbs} lb</b><span>weight</span></div>
         <div class="stat"><b>$${j.payout}</b><span>payout</span></div>
         <div class="stat"><b>${j.dropoff_mi} mi</b><span>from home</span></div>
         <div class="stat"><b>${j.hour}:00</b><span>drop time</span></div>
-        <div class="stat"><b>${j.dropoff}</b><span>area</span></div>
+        <div class="stat"><b>${j.to_pickup_mi} mi</b><span>to pickup</span></div>
       </div>
       <div class="actions">
         <button class="accept" id="btn-accept">Accept</button>
@@ -166,21 +264,39 @@
       </div>`;
     $("btn-accept").onclick = () => decide("accept");
     $("btn-skip").onclick = () => decide("skip");
+    drawRoute(rec);
+  }
+
+  function drawRoute(rec) {
+    const j = rec.job;
+    routeMap = L.map("routemap", { zoomControl: false, attributionControl: false });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(routeMap);
+    const home = rec.home_ll, cur = rec.current_ll, pick = j.pickup_ll, drop = j.dropoff_ll;
+    const dot = (ll, color, label) =>
+      L.circleMarker(ll, { radius: 7, color, fillColor: color, fillOpacity: 1, weight: 2 })
+        .addTo(routeMap).bindPopup(label);
+    dot(cur, "#2fbf71", "You are here");
+    dot(pick, "#f0a83f", "Pickup: " + j.pickup);
+    dot(drop, "#f0623f", "Drop: " + j.dropoff);
+    dot(home, "#5b9dff", "🏠 Home");
+    L.polyline([cur, pick, drop, home], { color: "#5b9dff", weight: 3, opacity: 0.7, dashArray: "5,6" }).addTo(routeMap);
+    routeMap.fitBounds(L.latLngBounds([cur, pick, drop, home]).pad(0.25));
+    setTimeout(() => routeMap.invalidateSize(), 150);
   }
 
   async function decide(action) {
-    if (!current) return;
-    const job = current.job;
+    if (!state.current) return;
+    const j = state.current.job;
     for (const b of document.querySelectorAll(".actions button")) b.disabled = true;
     toast(`Saving "${action}" to your memory…`);
     try {
       const r = await fetch(`${API}/decision`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, job_id: job.id, action }),
+        body: JSON.stringify({ name: state.name, job_id: j.id, action, detour_min: j.detour_min, dropoff_mi: j.dropoff_mi }),
       });
       if (!r.ok) throw new Error(await r.text());
-      toast(`${action === "accept" ? "Accepted" : "Skipped"} ${job.pickup} — got it. Finding your next…`);
+      toast(`${action === "accept" ? "Accepted" : "Skipped"} ${j.pickup} — got it. Finding your next…`);
       await loadRecommendation();
     } catch (e) {
       toast("Error: " + e.message);
@@ -188,11 +304,22 @@
     }
   }
 
-  $("start").onclick = signIn;
-  $("name").addEventListener("keydown", (e) => { if (e.key === "Enter") signIn(); });
-  $("switch").onclick = signOut;
+  // wiring
+  $("findHome").onclick = findHome;
+  $("home").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); findHome(); } });
+  $("name").addEventListener("input", refreshStartBtn);
+  $("start").onclick = start;
+  $("switch").onclick = switchDriver;
 
-  if (name) enter(); else { show("signin"); $("name").focus(); }
+  // resume if we already know this driver + locations
+  if (LS.name && LS.home && LS.cur) {
+    state.name = LS.name; state.home = LS.home; state.cur = LS.cur;
+    enter();
+  } else {
+    if (LS.name) $("name").value = LS.name;
+    show("signin");
+    initSignMap();
+  }
 </script>
 </body>
 </html>
